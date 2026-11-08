@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=RustBridge
+Comment=Modern, Blazing-Fast iPhone USB Transfer & File Manager for Linux
+Exec=rustbridge
+Icon=phone-apple-iphone
+Terminal=false
+Type=Application
+Categories=Utility;FileTools;HardwareSettings;
+Keywords=iphone;apple;ios;transfer;usb;photos;dcim;vlc;
+StartupWMClass=RustBridge
