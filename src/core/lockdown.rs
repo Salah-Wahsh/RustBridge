@@ -2,6 +2,7 @@
 
 use std::io::{self, Cursor, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use serde::{Deserialize, Serialize};
 
@@ -141,6 +142,7 @@ pub struct ActiveSession {
     pub udid: String,
     pub info: DeviceInfo,
     pair_record: plist::Dictionary,
+    lockdown: Arc<Mutex<LockdownClient>>,
 }
 
 impl ActiveSession {
@@ -206,20 +208,20 @@ impl ActiveSession {
             udid: dev.serial_number,
             info,
             pair_record,
+            lockdown: Arc::new(Mutex::new(lockdown)),
         })
     }
 
     pub fn open_afc(&self) -> io::Result<AfcClient> {
-        let mut lockdown = LockdownClient::connect(self.device_id)?;
-        let host_id = self.pair_record.get("HostID").and_then(|v| v.as_string()).unwrap_or("");
-        let system_buid = self.pair_record.get("SystemBUID").and_then(|v| v.as_string()).unwrap_or("");
+        let (port, need_ssl) = self.lockdown
+            .lock()
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("Lock error: {}", e)))?
+            .start_service(SERVICE_AFC)?;
+
+        let stream = UsbmuxClient::connect_to_device_port(self.device_id, port)?;
         let host_cert = self.pair_record.get("HostCertificate").and_then(|v| v.as_data()).unwrap();
         let host_key = self.pair_record.get("HostPrivateKey").and_then(|v| v.as_data()).unwrap();
 
-        lockdown.start_session(host_id, system_buid, host_cert, host_key)?;
-        let (port, need_ssl) = lockdown.start_service(SERVICE_AFC)?;
-
-        let stream = UsbmuxClient::connect_to_device_port(self.device_id, port)?;
         let any_stream = if need_ssl {
             AnyStream::Tls(wrap_tls(stream, host_cert, host_key)?)
         } else {
@@ -230,16 +232,15 @@ impl ActiveSession {
     }
 
     pub fn open_app_house_arrest(&self, app_id: &str) -> io::Result<AfcClient> {
-        let mut lockdown = LockdownClient::connect(self.device_id)?;
-        let host_id = self.pair_record.get("HostID").and_then(|v| v.as_string()).unwrap_or("");
-        let system_buid = self.pair_record.get("SystemBUID").and_then(|v| v.as_string()).unwrap_or("");
+        let (port, need_ssl) = self.lockdown
+            .lock()
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("Lock error: {}", e)))?
+            .start_service(SERVICE_HOUSE_ARREST)?;
+
+        let stream = UsbmuxClient::connect_to_device_port(self.device_id, port)?;
         let host_cert = self.pair_record.get("HostCertificate").and_then(|v| v.as_data()).unwrap();
         let host_key = self.pair_record.get("HostPrivateKey").and_then(|v| v.as_data()).unwrap();
 
-        lockdown.start_session(host_id, system_buid, host_cert, host_key)?;
-        let (port, need_ssl) = lockdown.start_service(SERVICE_HOUSE_ARREST)?;
-
-        let stream = UsbmuxClient::connect_to_device_port(self.device_id, port)?;
         let mut any_stream = if need_ssl {
             AnyStream::Tls(wrap_tls(stream, host_cert, host_key)?)
         } else {

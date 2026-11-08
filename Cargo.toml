@@ -12,3 +12,4 @@ byteorder = "1.5"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-pki-types = "1.0"
 rfd = "0.15"
+rustls-pemfile = "2.2"

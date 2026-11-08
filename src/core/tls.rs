@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::io::{self, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 use std::os::unix::net::UnixStream;
 use rustls::client::danger::{ServerCertVerifier, ServerCertVerified, HandshakeSignatureValid};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
@@ -90,9 +90,28 @@ pub fn wrap_tls(
     cert_data: &[u8],
     key_data: &[u8],
 ) -> io::Result<TlsStream> {
-    let cert = CertificateDer::from(cert_data.to_vec());
-    let key = PrivateKeyDer::try_from(key_data.to_vec())
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Invalid private key: {:?}", e)))?;
+    // 1. Parse client certificate (supports PEM ASCII and raw DER)
+    let cert = if cert_data.starts_with(b"-----BEGIN") {
+        let mut reader = Cursor::new(cert_data);
+        let parsed = rustls_pemfile::certs(&mut reader)
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "No certificate found in PEM data"))?
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Failed to parse PEM certificate: {:?}", e)))?;
+        parsed
+    } else {
+        CertificateDer::from(cert_data.to_vec())
+    };
+
+    // 2. Parse private key (supports PKCS#1, PKCS#8, and SEC1 in PEM or DER)
+    let key = if key_data.starts_with(b"-----BEGIN") {
+        let mut reader = Cursor::new(key_data);
+        rustls_pemfile::private_key(&mut reader)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Failed to parse PEM private key: {:?}", e)))?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "No private key found in PEM data"))?
+    } else {
+        PrivateKeyDer::try_from(key_data.to_vec())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Invalid private key: {:?}", e)))?
+    };
 
     let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
