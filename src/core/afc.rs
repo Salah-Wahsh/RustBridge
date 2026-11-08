@@ -29,6 +29,8 @@ pub struct AfcFileInfo {
     pub size: u64,
     pub is_dir: bool,
     pub mtime_nanos: u64,
+    pub app_id: Option<String>,
+    pub app_name: Option<String>,
 }
 
 pub struct AfcClient {
@@ -165,6 +167,8 @@ impl AfcClient {
                 size,
                 is_dir,
                 mtime_nanos: mtime,
+                app_id: None,
+                app_name: None,
             });
         }
 

@@ -149,6 +149,11 @@ pub fn render_transfer_bar(
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("✓").size(18.0).color(Theme::ACCENT_GREEN));
                         ui.label(RichText::new(msg).color(Theme::ACCENT_GREEN).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("📂 Open Downloads Folder").clicked() {
+                                let _ = std::process::Command::new("xdg-open").arg(target_dir).spawn();
+                            }
+                        });
                     });
                 }
 

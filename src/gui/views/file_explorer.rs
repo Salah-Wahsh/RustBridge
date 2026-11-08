@@ -62,7 +62,7 @@ pub fn render_file_explorer(
     // 1. Navigation & Search Bar
     ui.horizontal(|ui| {
         // Up Level button
-        let can_go_up = current_path != "/" && !current_path.is_empty();
+        let can_go_up = current_path.starts_with('/') && current_path != "/" && current_path != "/Documents" && !current_path.is_empty();
         if ui.add_enabled(can_go_up, egui::Button::new("⬆ Back")).clicked() {
             if let Some(pos) = current_path.rfind('/') {
                 let parent = if pos == 0 { "/" } else { &current_path[..pos] };
@@ -99,6 +99,26 @@ pub fn render_file_explorer(
     });
 
     ui.add_space(6.0);
+
+    // Tip banner for iOS system /Downloads
+    if current_path == "/Downloads" {
+        egui::Frame::none()
+            .fill(Theme::BG_CARD)
+            .stroke(egui::Stroke::new(1.0_f32, Theme::ACCENT_PRIMARY))
+            .rounding(Theme::CARD_RADIUS)
+            .inner_margin(8.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("💡 Note:").strong().color(Theme::ACCENT_PRIMARY));
+                    ui.label(
+                        RichText::new("On iOS, this folder is an internal system download cache. Files downloaded from browsers (Brave, Chrome, Vivaldi) or VLC are stored inside each app's container. Switch to '📥 All App Downloads' or '📦 By App' above to access them!")
+                            .color(Theme::TEXT_PRIMARY)
+                            .size(12.0),
+                    );
+                });
+            });
+        ui.add_space(6.0);
+    }
 
     // 2. Selection Action Row
     let filtered_entries: Vec<&AfcFileInfo> = entries
@@ -207,6 +227,16 @@ pub fn render_file_explorer(
 
                         let icon = get_file_icon(entry);
                         ui.label(RichText::new(icon).size(15.0));
+
+                        if let Some(app) = &entry.app_name {
+                            egui::Frame::none()
+                                .fill(Theme::BG_TERTIARY)
+                                .rounding(egui::Rounding::same(4.0))
+                                .inner_margin(egui::Margin::symmetric(5.0, 1.0))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(app).color(Theme::ACCENT_AMBER).size(10.0).strong());
+                                });
+                        }
 
                         // Name clickable: navigate if dir, toggle select if file
                         if entry.is_dir {

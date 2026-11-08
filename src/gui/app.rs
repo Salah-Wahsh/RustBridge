@@ -11,7 +11,7 @@ use eframe::App;
 use egui::{RichText, Ui};
 
 use crate::core::afc::{AfcFileInfo, AFC_FOPEN_RDONLY};
-use crate::core::lockdown::ActiveSession;
+use crate::core::lockdown::{ActiveSession, InstalledApp};
 use crate::gui::theme::Theme;
 use crate::gui::views::device_card::render_device_card;
 use crate::gui::views::file_explorer::{render_file_explorer, FileFilter};
@@ -21,13 +21,19 @@ use crate::gui::views::transfer_bar::{render_transfer_bar, TransferProgress, Tra
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum NavigationTab {
     CameraRoll,
+    AllDownloads,
     AppDocuments,
+    RawBrowser,
 }
 
 pub struct RustBridgeApp {
     session: Option<ActiveSession>,
     connection_error: Option<String>,
     active_tab: NavigationTab,
+
+    installed_apps: Vec<InstalledApp>,
+    dcim_albums: Vec<String>,
+    selected_album: String,
 
     current_path: String,
     file_entries: Vec<AfcFileInfo>,
@@ -54,16 +60,20 @@ impl RustBridgeApp {
         let mut app = Self {
             session: None,
             connection_error: None,
-            active_tab: NavigationTab::CameraRoll,
+            active_tab: NavigationTab::AllDownloads,
 
-            current_path: "/DCIM".to_string(),
+            installed_apps: Vec::new(),
+            dcim_albums: Vec::new(),
+            selected_album: String::new(),
+
+            current_path: "All App Downloads".to_string(),
             file_entries: Vec::new(),
             selected_files: HashSet::new(),
             search_query: String::new(),
             filter: FileFilter::All,
 
             target_pc_dir: default_target,
-            selected_app_id: "org.videolan.vlc-ios".to_string(),
+            selected_app_id: "com.brave.ios.browser".to_string(),
 
             transfer_status: TransferStatus::Idle,
             cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -71,7 +81,7 @@ impl RustBridgeApp {
             progress_rx: rx,
         };
 
-        // Try connecting immediately on launch
+        // Connect immediately on launch
         app.connect_device();
         app
     }
@@ -80,12 +90,44 @@ impl RustBridgeApp {
         self.connection_error = None;
         match ActiveSession::open_first_device() {
             Ok(sess) => {
+                // Discover installed file-sharing apps
+                let apps = sess.list_sharing_apps().unwrap_or_default();
+                self.installed_apps = apps;
+
+                // Pick default app (prefer Brave, Chrome, Vivaldi, or VLC)
+                if let Some(brave) = self.installed_apps.iter().find(|a| a.bundle_id.contains("brave")) {
+                    self.selected_app_id = brave.bundle_id.clone();
+                } else if let Some(chrome) = self.installed_apps.iter().find(|a| a.bundle_id.contains("chrome")) {
+                    self.selected_app_id = chrome.bundle_id.clone();
+                } else if let Some(first) = self.installed_apps.first() {
+                    self.selected_app_id = first.bundle_id.clone();
+                }
+
+                // Discover DCIM albums
+                if let Ok(mut afc) = sess.open_afc() {
+                    if let Ok(entries) = afc.list_directory_entries("/DCIM") {
+                        let mut albums: Vec<String> = entries
+                            .into_iter()
+                            .filter(|e| e.is_dir && !e.name.starts_with('.'))
+                            .map(|e| e.name)
+                            .collect();
+                        albums.sort_by(|a, b| b.cmp(a)); // Descending order: 105APPLE, 104APPLE...
+                        self.dcim_albums = albums;
+                    }
+                }
+
+                if let Some(latest) = self.dcim_albums.first() {
+                    self.selected_album = latest.clone();
+                }
+
                 self.session = Some(sess);
                 self.load_directory();
             }
             Err(e) => {
                 self.session = None;
                 self.file_entries.clear();
+                self.installed_apps.clear();
+                self.dcim_albums.clear();
                 self.connection_error = Some(e.to_string());
             }
         }
@@ -94,7 +136,47 @@ impl RustBridgeApp {
     pub fn disconnect_device(&mut self) {
         self.session = None;
         self.file_entries.clear();
+        self.installed_apps.clear();
+        self.dcim_albums.clear();
         self.selected_files.clear();
+        self.connection_error = None;
+    }
+
+    pub fn scan_all_downloads(&mut self) {
+        let Some(sess) = &self.session else { return };
+        self.selected_files.clear();
+        self.current_path = "All App Downloads".to_string();
+
+        let mut all_files = Vec::new();
+
+        for app in &self.installed_apps {
+            if let Ok(mut client) = sess.open_app_house_arrest(&app.bundle_id) {
+                if let Ok(entries) = client.list_directory_entries("/Documents") {
+                    for entry in entries {
+                        if entry.is_dir {
+                            // Also scan subfolder like Downloads
+                            if let Ok(sub_entries) = client.list_directory_entries(&entry.path) {
+                                for mut sub in sub_entries {
+                                    if !sub.is_dir {
+                                        sub.app_id = Some(app.bundle_id.clone());
+                                        sub.app_name = Some(app.name.clone());
+                                        all_files.push(sub);
+                                    }
+                                }
+                            }
+                        } else {
+                            let mut f = entry;
+                            f.app_id = Some(app.bundle_id.clone());
+                            f.app_name = Some(app.name.clone());
+                            all_files.push(f);
+                        }
+                    }
+                }
+            }
+        }
+
+        all_files.sort_by(|a, b| b.size.cmp(&a.size));
+        self.file_entries = all_files;
         self.connection_error = None;
     }
 
@@ -102,25 +184,57 @@ impl RustBridgeApp {
         let Some(sess) = &self.session else { return };
         self.selected_files.clear();
 
-        let client_res = match self.active_tab {
-            NavigationTab::CameraRoll => sess.open_afc(),
-            NavigationTab::AppDocuments => sess.open_app_house_arrest(&self.selected_app_id),
-        };
-
-        match client_res {
-            Ok(mut client) => {
-                match client.list_directory_entries(&self.current_path) {
-                    Ok(entries) => {
-                        self.file_entries = entries;
-                        self.connection_error = None;
-                    }
+        match self.active_tab {
+            NavigationTab::AllDownloads => {
+                self.scan_all_downloads();
+            }
+            NavigationTab::CameraRoll => {
+                match sess.open_afc() {
+                    Ok(mut client) => match client.list_directory_entries(&self.current_path) {
+                        Ok(entries) => {
+                            self.file_entries = entries;
+                            self.connection_error = None;
+                        }
+                        Err(e) => {
+                            self.connection_error = Some(format!("Failed to list {}: {}", self.current_path, e));
+                        }
+                    },
                     Err(e) => {
-                        self.connection_error = Some(format!("Failed to list directory {}: {}", self.current_path, e));
+                        self.connection_error = Some(format!("Failed to open AFC: {}", e));
                     }
                 }
             }
-            Err(e) => {
-                self.connection_error = Some(format!("Failed to open service: {}", e));
+            NavigationTab::AppDocuments => {
+                match sess.open_app_house_arrest(&self.selected_app_id) {
+                    Ok(mut client) => match client.list_directory_entries(&self.current_path) {
+                        Ok(entries) => {
+                            self.file_entries = entries;
+                            self.connection_error = None;
+                        }
+                        Err(e) => {
+                            self.connection_error = Some(format!("Failed to list {}: {}", self.current_path, e));
+                        }
+                    },
+                    Err(e) => {
+                        self.connection_error = Some(format!("Failed to open app {}: {}", self.selected_app_id, e));
+                    }
+                }
+            }
+            NavigationTab::RawBrowser => {
+                match sess.open_afc() {
+                    Ok(mut client) => match client.list_directory_entries(&self.current_path) {
+                        Ok(entries) => {
+                            self.file_entries = entries;
+                            self.connection_error = None;
+                        }
+                        Err(e) => {
+                            self.connection_error = Some(format!("Failed to list {}: {}", self.current_path, e));
+                        }
+                    },
+                    Err(e) => {
+                        self.connection_error = Some(format!("Failed to open AFC: {}", e));
+                    }
+                }
             }
         }
     }
@@ -136,22 +250,9 @@ impl RustBridgeApp {
         let tx = self.progress_tx.clone();
 
         let is_app = self.active_tab == NavigationTab::AppDocuments;
-        let app_id = self.selected_app_id.clone();
+        let default_app_id = self.selected_app_id.clone();
         let target_dir = PathBuf::from(&self.target_pc_dir);
-
-        let client_res = if is_app {
-            sess.open_app_house_arrest(&app_id)
-        } else {
-            sess.open_afc()
-        };
-
-        let mut client = match client_res {
-            Ok(c) => c,
-            Err(e) => {
-                self.transfer_status = TransferStatus::Error(format!("Failed to open stream: {}", e));
-                return;
-            }
-        };
+        let sess_clone = sess.clone();
 
         self.transfer_status = TransferStatus::Transferring(TransferProgress {
             current_filename: files_to_download[0].name.clone(),
@@ -173,13 +274,38 @@ impl RustBridgeApp {
 
             let _ = std::fs::create_dir_all(&target_dir);
 
+            let mut current_client = None;
+            let mut current_app_key: Option<Option<String>> = None; // None = AFC, Some(id) = house arrest
+
             for (idx, entry) in files_to_download.iter().enumerate() {
                 if cancel_flag.load(Ordering::SeqCst) {
                     let _ = tx.send(TransferStatus::Error("Transfer cancelled by user.".to_string()));
                     return;
                 }
 
+                // Determine target service
+                let needed_key = entry.app_id.clone().or_else(|| if is_app { Some(default_app_id.clone()) } else { None });
+
+                if current_client.is_none() || current_app_key != Some(needed_key.clone()) {
+                    let client_res = match &needed_key {
+                        Some(aid) => sess_clone.open_app_house_arrest(aid),
+                        None => sess_clone.open_afc(),
+                    };
+                    match client_res {
+                        Ok(c) => {
+                            current_client = Some(c);
+                            current_app_key = Some(needed_key);
+                        }
+                        Err(e) => {
+                            let _ = tx.send(TransferStatus::Error(format!("Failed to connect to service for {}: {}", entry.name, e)));
+                            return;
+                        }
+                    }
+                }
+
+                let client = current_client.as_mut().unwrap();
                 let local_path = target_dir.join(&entry.name);
+
                 let handle = match client.open_file(&entry.path, AFC_FOPEN_RDONLY) {
                     Ok(h) => h,
                     Err(e) => {
@@ -222,7 +348,7 @@ impl RustBridgeApp {
                             bytes_file_done += chunk.len() as u64;
                             bytes_overall_done += chunk.len() as u64;
 
-                            if last_ui_update.elapsed().as_millis() >= 100 {
+                            if last_ui_update.elapsed().as_millis() >= 80 {
                                 let elapsed = start_time.elapsed().as_secs_f64();
                                 let speed = if elapsed > 0.1 {
                                     (bytes_overall_done as f64) / (1024.0 * 1024.0 * elapsed)
@@ -362,43 +488,120 @@ impl App for RustBridgeApp {
                     render_device_card(ui, &sess.info);
                     ui.add_space(8.0);
 
-                    // 2. Tabs Row: Camera Roll (DCIM) vs App Documents (VLC, etc.)
+                    // 2. Navigation Tabs Row
+                    let prev_tab = self.active_tab;
                     ui.horizontal(|ui| {
-                        let prev_tab = self.active_tab;
-
+                        if ui.selectable_label(self.active_tab == NavigationTab::AllDownloads, "📥 All App Downloads").clicked() {
+                            self.active_tab = NavigationTab::AllDownloads;
+                        }
                         if ui.selectable_label(self.active_tab == NavigationTab::CameraRoll, "📸 Camera Roll (DCIM)").clicked() {
                             self.active_tab = NavigationTab::CameraRoll;
-                            self.current_path = "/DCIM".to_string();
+                            let album = if !self.selected_album.is_empty() {
+                                self.selected_album.clone()
+                            } else {
+                                self.dcim_albums.first().cloned().unwrap_or_else(|| "105APPLE".to_string())
+                            };
+                            self.current_path = format!("/DCIM/{}", album);
                         }
-                        if ui.selectable_label(self.active_tab == NavigationTab::AppDocuments, "📦 App File Sharing").clicked() {
+                        if ui.selectable_label(self.active_tab == NavigationTab::AppDocuments, "📦 By App (Files & Docs)").clicked() {
                             self.active_tab = NavigationTab::AppDocuments;
                             self.current_path = "/Documents".to_string();
                         }
+                        if ui.selectable_label(self.active_tab == NavigationTab::RawBrowser, "🗂️ Advanced File System").clicked() {
+                            self.active_tab = NavigationTab::RawBrowser;
+                            self.current_path = "/".to_string();
+                        }
+                    });
 
-                        if self.active_tab == NavigationTab::AppDocuments {
-                            ui.separator();
-                            ui.label(RichText::new("App:").color(Theme::TEXT_MUTED));
+                    ui.add_space(6.0);
 
-                            let apps = [
-                                ("VLC", "org.videolan.vlc-ios"),
-                                ("Documents", "com.readdle.CommonDocuments"),
-                                ("Chrome", "com.google.chrome.ios"),
-                                ("Acrobat", "com.adobe.Adobe-Reader-Mobile"),
-                            ];
+                    // Sub-navigation bar depending on active tab
+                    match self.active_tab {
+                        NavigationTab::AllDownloads => {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Unified view of downloads across Brave, Chrome, Vivaldi, VLC, etc.")
+                                        .color(Theme::TEXT_MUTED)
+                                        .size(12.0),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.button("🔄 Rescan All Apps").clicked() {
+                                        self.scan_all_downloads();
+                                    }
+                                });
+                            });
+                        }
 
-                            for (label, bundle_id) in apps {
-                                if ui.selectable_label(self.selected_app_id == bundle_id, label).clicked() {
-                                    self.selected_app_id = bundle_id.to_string();
+                        NavigationTab::CameraRoll => {
+                            if !self.dcim_albums.is_empty() {
+                                let mut switch_album: Option<String> = None;
+                                let mut switch_all_albums = false;
+
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new("Album:").color(Theme::TEXT_MUTED).size(12.0));
+                                    for album in &self.dcim_albums {
+                                        let is_selected = self.current_path == format!("/DCIM/{}", album);
+                                        let label = if Some(album) == self.dcim_albums.first() {
+                                            format!("⚡ Latest ({})", album)
+                                        } else {
+                                            album.clone()
+                                        };
+                                        if ui.selectable_label(is_selected, label).clicked() {
+                                            switch_album = Some(album.clone());
+                                        }
+                                    }
+                                    if ui.selectable_label(self.current_path == "/DCIM", "📁 All Albums").clicked() {
+                                        switch_all_albums = true;
+                                    }
+                                });
+
+                                if let Some(album) = switch_album {
+                                    self.selected_album = album.clone();
+                                    self.current_path = format!("/DCIM/{}", album);
+                                    self.load_directory();
+                                }
+                                if switch_all_albums {
+                                    self.current_path = "/DCIM".to_string();
+                                    self.load_directory();
+                                }
+                            }
+                        }
+
+                        NavigationTab::AppDocuments => {
+                            if !self.installed_apps.is_empty() {
+                                let mut switch_app: Option<String> = None;
+
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new("Select App:").color(Theme::TEXT_MUTED).size(12.0));
+                                    for app in &self.installed_apps {
+                                        let is_sel = self.selected_app_id == app.bundle_id;
+                                        let label = format!("📦 {}", app.name);
+                                        if ui.selectable_label(is_sel, label).clicked() {
+                                            switch_app = Some(app.bundle_id.clone());
+                                        }
+                                    }
+                                });
+
+                                if let Some(app_id) = switch_app {
+                                    self.selected_app_id = app_id;
                                     self.current_path = "/Documents".to_string();
                                     self.load_directory();
                                 }
                             }
                         }
 
-                        if prev_tab != self.active_tab {
-                            self.load_directory();
+                        NavigationTab::RawBrowser => {
+                            ui.label(
+                                RichText::new("Browsing raw Apple File Conduit media partition root.")
+                                    .color(Theme::TEXT_MUTED)
+                                    .size(12.0),
+                            );
                         }
-                    });
+                    }
+
+                    if prev_tab != self.active_tab {
+                        self.load_directory();
+                    }
 
                     ui.add_space(8.0);
 

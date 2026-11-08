@@ -26,6 +26,13 @@ pub struct DeviceInfo {
     pub free_disk_bytes: Option<u64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledApp {
+    pub bundle_id: String,
+    pub name: String,
+    pub file_sharing_enabled: bool,
+}
+
 pub struct LockdownClient {
     stream: AnyStream,
 }
@@ -137,6 +144,7 @@ impl LockdownClient {
     }
 }
 
+#[derive(Clone)]
 pub struct ActiveSession {
     pub device_id: u32,
     pub udid: String,
@@ -288,5 +296,94 @@ impl ActiveSession {
         }
 
         Ok(AfcClient::new(any_stream))
+    }
+
+    pub fn list_sharing_apps(&self) -> io::Result<Vec<InstalledApp>> {
+        let (port, need_ssl) = self.lockdown
+            .lock()
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("Lock error: {}", e)))?
+            .start_service("com.apple.mobile.installation_proxy")?;
+
+        let stream = UsbmuxClient::connect_to_device_port(self.device_id, port)?;
+        let host_cert = self.pair_record.get("HostCertificate").and_then(|v| v.as_data()).unwrap();
+        let host_key = self.pair_record.get("HostPrivateKey").and_then(|v| v.as_data()).unwrap();
+
+        let mut any_stream = if need_ssl {
+            AnyStream::Tls(wrap_tls(stream, host_cert, host_key)?)
+        } else {
+            AnyStream::Plain(stream)
+        };
+
+        // Prepare Browse command
+        let mut client_options = plist::Dictionary::new();
+        client_options.insert("ApplicationType".to_string(), plist::Value::String("User".to_string()));
+        let mut attrs = Vec::new();
+        attrs.push(plist::Value::String("CFBundleIdentifier".to_string()));
+        attrs.push(plist::Value::String("CFBundleDisplayName".to_string()));
+        attrs.push(plist::Value::String("CFBundleName".to_string()));
+        attrs.push(plist::Value::String("UIFileSharingEnabled".to_string()));
+        client_options.insert("ReturnAttributes".to_string(), plist::Value::Array(attrs));
+
+        let mut req = plist::Dictionary::new();
+        req.insert("Command".to_string(), plist::Value::String("Browse".to_string()));
+        req.insert("ClientOptions".to_string(), plist::Value::Dictionary(client_options));
+
+        let mut body = Vec::new();
+        plist::to_writer_xml(&mut body, &plist::Value::Dictionary(req))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+        let mut header = Vec::with_capacity(4);
+        header.write_u32::<BigEndian>(body.len() as u32)?;
+        any_stream.write_all(&header)?;
+        any_stream.write_all(&body)?;
+        any_stream.flush()?;
+
+        let mut apps = Vec::new();
+        loop {
+            let mut resp_hdr = [0u8; 4];
+            any_stream.read_exact(&mut resp_hdr)?;
+            let resp_len = Cursor::new(&resp_hdr).read_u32::<BigEndian>()? as usize;
+            let mut resp_body = vec![0u8; resp_len];
+            any_stream.read_exact(&mut resp_body)?;
+
+            let val = plist::Value::from_reader(Cursor::new(&resp_body))
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+            if let Some(dict) = val.as_dictionary() {
+                if let Some(list) = dict.get("CurrentList").and_then(|v| v.as_array()) {
+                    for item in list {
+                        if let Some(app_d) = item.as_dictionary() {
+                            let bundle_id = app_d.get("CFBundleIdentifier")
+                                .and_then(|v| v.as_string())
+                                .unwrap_or("").to_string();
+                            let name = app_d.get("CFBundleDisplayName")
+                                .or_else(|| app_d.get("CFBundleName"))
+                                .and_then(|v| v.as_string())
+                                .unwrap_or(&bundle_id)
+                                .to_string();
+                            let sharing = app_d.get("UIFileSharingEnabled")
+                                .and_then(|v| v.as_boolean())
+                                .unwrap_or(false);
+
+                            if !bundle_id.is_empty() && sharing {
+                                apps.push(InstalledApp {
+                                    bundle_id,
+                                    name,
+                                    file_sharing_enabled: sharing,
+                                });
+                            }
+                        }
+                    }
+                }
+                if let Some(status) = dict.get("Status").and_then(|v| v.as_string()) {
+                    if status == "Complete" {
+                        break;
+                    }
+                }
+            }
+        }
+
+        apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(apps)
     }
 }
