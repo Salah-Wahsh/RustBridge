@@ -402,6 +402,18 @@ impl App for RustBridgeApp {
 
                     ui.add_space(8.0);
 
+                    if let Some(err) = &self.connection_error {
+                        egui::Frame::none()
+                            .fill(Theme::BG_CARD)
+                            .stroke(egui::Stroke::new(1.0_f32, Theme::ACCENT_AMBER))
+                            .rounding(Theme::CARD_RADIUS)
+                            .inner_margin(8.0)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(format!("⚠️ {}", err)).color(Theme::ACCENT_AMBER).size(12.0));
+                            });
+                        ui.add_space(6.0);
+                    }
+
                     // 3. File Explorer Component
                     let mut navigate_to: Option<String> = None;
                     let mut single_download: Option<AfcFileInfo> = None;

@@ -114,14 +114,15 @@ pub fn wrap_tls(
     };
 
     let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(&[&rustls::version::TLS12])
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("TLS version error: {:?}", e)))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoServerVerification))
         .with_client_auth_cert(vec![cert], key)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Client cert error: {:?}", e)))?;
 
-    let server_name = ServerName::try_from("localhost".to_string())
+    // Use IP address so rustls does NOT send SNI extension (iOS lockdown rejects SNI)
+    let server_name = ServerName::try_from("127.0.0.1".to_string())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid server name: {:?}", e)))?;
 
     let conn = ClientConnection::new(Arc::new(config), server_name)
