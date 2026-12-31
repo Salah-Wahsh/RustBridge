@@ -2,13 +2,14 @@
 
 # ⚡ RustBridge
 
-### Modern, Blazing-Fast iPhone USB Transfer & File Manager for Linux
+### Reliable, Pure-Rust iPhone USB Transfer & File Manager for Linux (GUI + CLI)
 
+[![CI](https://github.com/Salah-Wahsh/RustBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Salah-Wahsh/RustBridge/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-2021-DEA584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Pop!_OS%20%7C%20COSMIC-48B9C7?style=for-the-badge&logo=linux&logoColor=white)](https://pop.system76.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
-*The missing link between Apple iOS and the Linux Desktop.*
+*Fast, crash-safe USB file transfers between iOS and the Linux Desktop — without OpenSSL or `libimobiledevice` FFI bottlenecks.*
 
 </div>
 
@@ -16,53 +17,30 @@
 
 ## 💡 Why RustBridge?
 
-For years, managing an iPhone on Linux has been painful:
-- Standard file managers (`gvfs-afc` / Nautilus) frequently freeze or drop connection during multi-gigabyte transfers.
-- Command-line tools like `ifuse` are manual and crash if the screen locks or the USB cable is unplugged.
-- Popular GUI managers (3uTools, iMazing) are closed-source, Windows/macOS-only, and riddled with telemetry.
+Managing an iPhone on Linux has historically been fragile:
+- Standard file managers (`gvfs-afc` / Nautilus) frequently freeze or drop multi-gigabyte transfers, leaving corrupt half-written files.
+- Mounting via `ifuse` is manual and stalls when the iPhone screen locks or the USB cable shifts.
+- Proprietary GUI managers (3uTools, iMazing) are closed-source, Windows/macOS-only, and bundled with telemetry.
 
-**RustBridge** is a native, modern, open-source Linux desktop app built from scratch in **Rust** to provide a seamless, high-speed, and reliable USB transfer experience between iPhone and Linux.
+**RustBridge** is a native open-source Linux app written from scratch in **Rust** with a hardened pure-Rust protocol stack, atomic transfers, non-blocking UI, and full automated test coverage.
 
 ---
 
 ## ✨ Features
 
-- **⚡ 100% Pure Rust Architecture:** Uses native socket communication with `/var/run/usbmuxd`, direct Apple File Conduit (AFC), and pure-Rust TLS (`rustls`). Zero OpenSSL or heavy C dependency bottlenecks!
-- **🎨 Modern Hardware-Accelerated UI:** Powered by `egui` and `eframe` with dark-mode aesthetic, Wayland/COSMIC desktop compatibility, and 60fps animations.
-- **📱 Real-Time Device Telemetry:** Automatically fetches device name, model, iOS version, live battery percentage, charging state, and storage breakdown (used vs free space).
-- **📸 Camera Roll & Media Explorer:** Browse your DCIM directory, filter by Photos (`.heic`, `.jpg`), Videos (`.mov`, `.mp4`), or Archives (`.7z`, `.zip`), with multi-selection and one-click bulk export.
-- **📦 App File Sharing (HouseArrest):** Direct access to files stored inside document-sharing iOS apps (VLC, Documents by Readdle, Google Chrome, Acrobat, etc.).
-- **🚀 High-Throughput Streaming:** Streams large files directly over USB at native cable speeds with a live speed meter (`MB/s`), byte counter, and ETA countdown.
-- **💻 Dual Interface (GUI + CLI):** Comes with a built-in command-line mode (`rustbridge info`, `rustbridge list`) for terminal power users and script automation.
-
----
-
-## 🖥️ User Interface Preview
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│  ⚡ RustBridge v0.1.0                            [● iPhone Connected]  │
-├──────────────────────────┬─────────────────────────────────────────────┤
-│ 📱 Salah's iPhone        │  📁 Camera Roll (DCIM)    📦 App File Share │
-│  Model: iPhone 13 Pro    ├─────────────────────────────────────────────┤
-│  iOS: 17.5.1             │  [ ] IMG_4520.HEIC   4.2 MB   Today 11:30   │
-│  Battery: 84% ⚡         │  [ ] IMG_4521.MOV  142.0 MB   Today 11:32   │
-│  Storage: 82 GB / 128 GB │  [x] AllCollege.7z 139.0 GB   Oct 29 20:20  │
-│  [=========>     ]       ├─────────────────────────────────────────────┤
-│                          │  Save to: /home/salah/Downloads [📁 Browse] │
-│  Quick Actions:          │  Transfer Speed: 42.5 MB/s | ETA: 01:24     │
-│  • Select All Files      │  [=======================>        ] 68%     │
-│  • Clear Selection       │                                             │
-│  • ⏏ Eject Device        │  [ Cancel ]               [ ⬇ Download (1) ]│
-└──────────────────────────┴─────────────────────────────────────────────┘
-```
+- **⚡ 100% Pure Rust Protocol Stack:** Talks directly to `/var/run/usbmuxd`, `lockdownd`, `rustls` (TLS 1.2 mutual auth), `InstallationProxy`, `HouseArrest`, and Apple File Conduit (`AFC`).
+- **🛡️ Atomic & Verified Transfers:** Streams into `.part` temp files in the destination directory, flushes + `fsync`s, checks exact byte size against `st_size`, optionally verifies on-disk SHA-256 (`--verify` / UI toggle), and commits with an atomic `rename(2)`. Cable unplugs, `ENOSPC`, or cancellations never leave corrupt partial files behind.
+- **🚀 Built for Huge Archives & 10,000+ Photo Libraries:** Full 64-bit file sizes/offsets for `>4 GB` and `100+ GB` archives, fixed `1 MiB` streaming buffers (`O(1)` memory), allocation-light directory scanning with progress & cancellation, and virtualized table rendering (`ScrollArea::show_rows`).
+- **🎨 Non-Blocking Modern GUI:** Zero I/O on the `egui`/`eframe` render thread, multi-device switcher when >1 iOS device is attached, automatic device detection/reconnect, and live **Pause / Resume / Cancel / Retry** transfer controls.
+- **📦 App File Sharing (HouseArrest):** Unified **All App Downloads** scanner plus per-app browsing for document-sharing iOS apps (VLC, Brave, Chrome, Documents, etc.) with automatic duplicate-filename handling.
+- **💻 Scriptable CLI:** Full terminal interface (`devices`, `info`, `list`, `apps`, `list-app`, `pull`, `pull-app`) with `--udid`, `--verify`, `--overwrite`, `--skip-existing`, proper exit codes, and actionable recovery hints.
 
 ---
 
 ## 🚀 Quick Start
 
 ### Prerequisites
-Make sure `usbmuxd` is installed on your Linux system:
+Install `usbmuxd` (and optionally `libimobiledevice-utils` for initial pairing with `idevicepair pair`):
 ```bash
 # Ubuntu / Pop!_OS / Debian
 sudo apt install -y usbmuxd libimobiledevice-utils
@@ -74,15 +52,21 @@ sudo dnf install -y usbmuxd libimobiledevice
 sudo pacman -S usbmuxd libimobiledevice
 ```
 
-### Build and Run from Source
+To build from source on Linux, also ensure Wayland/X11/GTK dev headers are installed:
 ```bash
-git clone https://github.com/your-username/RustBridge.git
+sudo apt install -y libwayland-dev libxkbcommon-dev libgtk-3-dev
+```
+
+### Build and Run
+```bash
+git clone https://github.com/Salah-Wahsh/RustBridge.git
 cd RustBridge
 
-# Run GUI
+# Launch GUI
 cargo run --release
 
 # Or run CLI commands
+cargo run --release -- devices
 cargo run --release -- info
 cargo run --release -- list /DCIM
 ```
@@ -90,64 +74,74 @@ cargo run --release -- list /DCIM
 ### Install Globally
 ```bash
 cargo install --path .
-```
-
-To add the desktop shortcut to your application menu:
-```bash
 cp rustbridge.desktop ~/.local/share/applications/
 ```
 
 ---
 
-## 🛠️ Architecture
+## 💻 CLI Reference
 
-```mermaid
-flowchart TD
-    subgraph UI ["GUI & Presentation Layer"]
-        A[egui / eframe App] --> B[Device Card & Telemetry]
-        A --> C[Dual-Tab File Explorer]
-        A --> D[Live Transfer Progress Engine]
-    end
+```bash
+# List all USB-connected iOS devices (IDs and UDIDs)
+rustbridge devices
 
-    subgraph Core ["RustBridge Core Engine"]
-        E[ActiveSession] --> F[UsbmuxClient /var/run/usbmuxd]
-        E --> G[LockdownClient Port 62078]
-        G --> H[rustls Pure-Rust TLS Engine]
-        E --> I[AfcClient Apple File Conduit]
-        E --> J[HouseArrest App Sandbox Protocol]
-    end
+# Inspect device telemetry (name, model, iOS version, battery, storage)
+rustbridge info [--udid <UDID>]
 
-    subgraph iOS ["Physical iPhone via USB"]
-        K[Lightning / USB-C Cable]
-        F <--> K
-        I <--> K
-    end
+# List files in DCIM or any AFC directory
+rustbridge list /DCIM/100APPLE [--udid <UDID>]
 
-    UI --> Core
+# List installed apps with UIFileSharingEnabled
+rustbridge apps [--udid <UDID>]
+
+# List files inside an app's Documents container
+rustbridge list-app org.videolan.vlc-ios /Documents [--udid <UDID>]
+
+# Atomically download a file via AFC with SHA-256 verification
+rustbridge pull /DCIM/100APPLE/IMG_0001.HEIC ./downloads/ --verify
+
+# Atomically download a file from an app sandbox (e.g., VLC)
+rustbridge pull-app org.videolan.vlc-ios /Documents/archive.7z ./ --verify --overwrite
+```
+
+Flags:
+- `-u, --udid <UDID>`: Target a specific device when multiple iOS devices are attached.
+- `--verify`: Compute streaming SHA-256 and verify written bytes on disk before atomic rename.
+- `--overwrite`: Atomically replace an existing local file (default auto-renames `file (1).ext`).
+- `--skip-existing`: Skip download if the local destination already exists.
+
+---
+
+## 🧪 Testing & Quality Checks
+
+RustBridge includes a deterministic in-memory mock `usbmuxd` / `lockdownd` / `HouseArrest` / `AFC` transport with fault injection (fragmented I/O, cable unplug, premature EOF, locked/untrusted device, malformed frames, `>4 GiB` 64-bit offsets, cancellation, and pause/resume), so the full suite runs without a physical iPhone attached:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
 ```
 
 ---
 
-## 💻 CLI Commands
+## 🏗️ Architecture
 
-RustBridge also functions as a terminal tool:
-
-```bash
-# Inspect connected device status, battery, and storage
-rustbridge info
-
-# List files in DCIM camera roll
-rustbridge list /DCIM
-
-# List files inside an album folder
-rustbridge list /DCIM/100APPLE
-```
+See [ARCHITECTURE.md](ARCHITECTURE.md) for a detailed breakdown of the protocol stack, wire framing bounds, atomic transfer guarantees, non-blocking GUI concurrency model, error taxonomy, and mock testing architecture.
 
 ---
 
 ## 🔒 Security & Privacy
-- **Zero Cloud Uploads:** All data stays 100% local on your machine and iPhone.
-- **Mutual TLS Verification:** Directly validates and uses device pairing certificates managed securely by the standard `usbmuxd` lockdown store (`/var/lib/lockdown`).
+- **100% Local:** Zero telemetry, zero cloud uploads — all traffic stays on the local USB cable.
+- **Mutual TLS 1.2:** Authenticates with the device using pairing records managed by `usbmuxd` (`/var/lib/lockdown`).
+- **Path Safety:** Sanitizes remote filenames to block directory traversal while preserving Unicode filenames.
+
+---
+
+## 🔧 Troubleshooting
+
+- **`usbmuxd is unavailable`:** Start the daemon (`sudo systemctl start usbmuxd`) and ensure your USB cable supports data transfer.
+- **`Device is locked` or `Pairing required`:** Unlock your iPhone, tap **Trust This Computer**, or run `idevicepair pair` once to create the pairing record in `/var/lib/lockdown`.
+- **Blank/missing app files:** Only iOS apps that declare `UIFileSharingEnabled` expose their `/Documents` container over Apple's HouseArrest protocol.
 
 ---
 

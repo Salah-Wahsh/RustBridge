@@ -1,6 +1,6 @@
-use egui::{ProgressBar, RichText, Ui};
 use crate::core::lockdown::DeviceInfo;
 use crate::gui::theme::Theme;
+use egui::{ProgressBar, RichText, Ui};
 
 fn format_bytes(bytes: u64) -> String {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -25,9 +25,12 @@ pub fn render_device_card(ui: &mut Ui, info: &DeviceInfo) {
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&info.device_name).strong().size(14.0));
                     ui.label(
-                        RichText::new(format!("{} • iOS {}", info.product_type, info.product_version))
-                            .size(11.0)
-                            .color(Theme::TEXT_MUTED),
+                        RichText::new(format!(
+                            "{} • iOS {}",
+                            info.product_type, info.product_version
+                        ))
+                        .size(11.0)
+                        .color(Theme::TEXT_MUTED),
                     );
                 });
 
@@ -47,7 +50,11 @@ pub fn render_device_card(ui: &mut Ui, info: &DeviceInfo) {
                         format!("{} {}%", icon, pct)
                     };
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Battery").size(10.0).color(Theme::TEXT_SUBTLE));
+                        ui.label(
+                            RichText::new("Battery")
+                                .size(10.0)
+                                .color(Theme::TEXT_SUBTLE),
+                        );
                         ui.label(RichText::new(text).strong().size(13.0).color(color));
                     });
                 }
@@ -57,18 +64,30 @@ pub fn render_device_card(ui: &mut Ui, info: &DeviceInfo) {
                 // Storage Gauge
                 if let (Some(total), Some(free)) = (info.total_disk_bytes, info.free_disk_bytes) {
                     let used = total.saturating_sub(free);
-                    let frac = if total > 0 { (used as f32) / (total as f32) } else { 0.0 };
+                    let frac = if total > 0 {
+                        (used as f32) / (total as f32)
+                    } else {
+                        0.0
+                    };
                     let label = format!("{} free of {}", format_bytes(free), format_bytes(total));
 
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Storage").size(10.0).color(Theme::TEXT_SUBTLE));
+                            ui.label(
+                                RichText::new("Storage")
+                                    .size(10.0)
+                                    .color(Theme::TEXT_SUBTLE),
+                            );
                             ui.label(RichText::new(label).size(10.0).color(Theme::TEXT_MUTED));
                         });
                         ui.add(
                             ProgressBar::new(frac)
                                 .desired_width(160.0)
-                                .fill(if frac > 0.9 { Theme::ACCENT_ROSE } else { Theme::ACCENT_PRIMARY }),
+                                .fill(if frac > 0.9 {
+                                    Theme::ACCENT_ROSE
+                                } else {
+                                    Theme::ACCENT_PRIMARY
+                                }),
                         );
                     });
                 }
